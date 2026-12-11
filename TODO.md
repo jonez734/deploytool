@@ -716,3 +716,25 @@ endif
     `("teos", "tui")` entry, so `deploy teos.tui` fails. Found by an exact
     rule-name check of every TARGETS entry. Fix in a future session: add a
     `tui` rule to teos, or drop `tui` from `TARGETS["teos"]`.
+
+## Build cleanup and changed-only wheel build (open)
+
+Goal: no `Permission denied` when `jam` deploys and then `zoid6` deploys. A successful deploy removes the `build/` and
+`build.stale.*` trees it created, and `deploy zoid6.venv` / `zoid6.wheels` rebuild the wheels only when the repo has
+changed since the staged manifest was built.
+
+- [x] Cleanup: after every step succeeds, remove `build/` and `build.stale.*` under each named project and dependency tree
+      (`cleanup_build_dirs` in `lib.py`, called from `main.py` before `deploy complete`). Test: `test_deploy_build_cleanup.py`.
+- [x] Cleanup never changes a mode or an owner. An entry owned by another account is reported with that owner's command, and
+      the deploy still completes.
+- [x] Abort keeps `build/` for debugging.
+- [x] `--keep-build` disables cleanup.
+- [x] Changed-only wheel build for `zoid6.venv` and `zoid6.wheels`: rebuild when HEAD is past the commit recorded in the staged
+      manifest, skip otherwise. The build runs `build_zoid6_wheels.sh` with its scratch in `$TMPDIR`, after a check that
+      `$TMPDIR` is writable. Test: `test_deploy_wheel_build.py`.
+- [x] Dry run of `deploy zoid6.wheels` shows whether it would rebuild or skip.
+- [ ] Redeploy deploytool into `/home/zoid6/venv` through the staged route, as `zoid6` (run by the operator).
+- [ ] Verify: a `jam` deploy then a `zoid6` deploy, with no `Permission denied` from `build/` or `build.stale.*`.
+- Known failing, not from this change: `tests/test_deploy_bed_tui.py::test_deploy_bed_tui_make_target_succeeds` fails on the untouched source too.
+- Known limit: cleanup cannot remove a tree another account made unwritable by the group; it reports the owner's command.
+- The first deploy after this change rebuilds, because the staged set predates the stamp (`zoid6-build.stamp`).
