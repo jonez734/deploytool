@@ -69,5 +69,11 @@ def main(args, **kwargs):
             )
             return 1
 
+    if not getattr(args, "keep_build", False):
+        removed, warnings = lib.cleanup_build_dirs(projects)
+        for path in removed:
+            io.echo(f"cleanup: removed {path}")
+        for message in warnings:
+            io.echo(f"{{yellow}}cleanup warning:{{/all}} {message}", level="warn")
     io.echo(f"{{f6}}{{green}}deploy complete{{/all}}")
     return 0

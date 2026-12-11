@@ -532,6 +532,16 @@ def buildargs(args=None, **kwargs):
         help="per-step subprocess timeout in seconds (default: %(default)s)",
     )
     parser.add_argument(
+        "--force-wheels",
+        action="store_true",
+        help="rebuild the zoid6 wheels even when every source HEAD matches the stamp",
+    )
+    parser.add_argument(
+        "--keep-build",
+        action="store_true",
+        help="keep each project's build/ and build.stale.* after a successful deploy (default: remove them)",
+    )
+    parser.add_argument(
         "--verify",
         action="store_true",
         help="run verification after deploy",
@@ -944,6 +954,73 @@ def _stage_file(src, dst, mode=0o644):
     os.replace(tmp, dst)
 
 
+ZOID6_STAMP = "zoid6-build.stamp"
+
+
+def _zoid6_stage_dir() -> str:
+    """The zoid6 wheel stage, as the zoid6 instance settings resolve it (the stage_env override wins)."""
+    return _instance_settings("zoid6")["stage"]
+
+
+# The repos the zoid6 wheel build reads (build_zoid6_wheels.sh). The stamp records the HEAD of each, because a change in
+# any one of them changes the wheels. The meta-repo is "" (SOURCE_BASE itself).
+ZOID6_BUILD_REPOS = ("", "bed", "bbsengine6/py", "casino", "zoid6/src")
+
+
+def _repo_head(repo: str) -> str:
+    """The commit HEAD of a repo under SOURCE_BASE, or '' when it cannot be read."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", os.path.join(SOURCE_BASE, repo), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=30,
+        )
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _zoid6_heads() -> str:
+    """One line per repo the zoid6 build reads: '<repo> <HEAD>'. Empty when any HEAD cannot be read."""
+    lines = []
+    for repo in ZOID6_BUILD_REPOS:
+        head = _repo_head(repo)
+        if not head:
+            return ""
+        lines.append(f"{repo or '.'} {head}")
+    return "\n".join(lines) + "\n"
+
+
+def zoid6_build_needed() -> bool:
+    """True when the zoid6 wheels must be rebuilt: no stamp, unreadable HEADs, or a stamp that names other HEADs."""
+    heads = _zoid6_heads()
+    stamp = os.path.join(_zoid6_stage_dir(), ZOID6_STAMP)
+    if not heads or not os.path.isfile(stamp):
+        return True
+    with open(stamp, encoding="utf-8") as fh:
+        return fh.read() != heads
+
+
+def write_zoid6_stamp(heads: str, stage: str) -> None:
+    """Record the HEADs the zoid6 wheels were built from. Written only after the build succeeds."""
+    with open(os.path.join(stage, ZOID6_STAMP), "w", encoding="utf-8") as fh:
+        fh.write(heads)
+
+
+def check_build_tmpdir() -> tuple:
+    """(ok, message). The wheel build makes its scratch directory under $TMPDIR (or $HOME); refuse early if it is not writable."""
+    base = os.environ.get("TMPDIR") or os.path.expanduser("~")
+    probe = os.path.join(base, f".deploytool-probe-{os.getpid()}")
+    try:
+        os.makedirs(probe)
+        os.rmdir(probe)
+    except OSError as exc:
+        return False, (
+            f"the wheel build needs a writable scratch directory, and {base} is not writable ({exc.strerror or exc}). "
+            f"Set TMPDIR to a writable directory and rerun."
+        )
+    return True, ""
+
+
 def run_bed_instance_wheels(name, args):
     """Build a bed instance's wheels, then stage them and its installer into the account's home.
 
@@ -954,11 +1031,21 @@ def run_bed_instance_wheels(name, args):
     s = _instance_settings(name)
     label = f"{name}.wheels"
     # 1. Build the wheels from HEAD. The helper is run by this step; it is not an operator command.
-    io.echo(f"{{cyan}}helper:{{/all}} {os.path.basename(s['build_helper'])} (run by deploy {label})")
     timeout = getattr(args, "timeout", DEFAULT_TIMEOUT_SECONDS)
-    build = _run_subprocess(["sh", s["build_helper"], s["stage"]], timeout=timeout, label=f"{label}.build")
-    if build.stdout:
-        io.echo(build.stdout)
+    heads = _zoid6_heads() if name == "zoid6" else ""
+    if name == "zoid6" and not getattr(args, "force_wheels", False) and not zoid6_build_needed():
+        io.echo(f"{label}: wheels are current (all {len(ZOID6_BUILD_REPOS)} source HEADs match the stamp); skipping the build")
+    else:
+        ok, message = check_build_tmpdir()
+        if not ok:
+            io.echo(f"{{red}}{label}: {message}{{/all}}")
+            raise DeployFailed(rc=2, label=label)
+        io.echo(f"{{cyan}}helper:{{/all}} {os.path.basename(s['build_helper'])} (run by deploy {label})")
+        build = _run_subprocess(["sh", s["build_helper"], s["stage"]], timeout=timeout, label=f"{label}.build")
+        if build.stdout:
+            io.echo(build.stdout)
+        if name == "zoid6" and heads:
+            write_zoid6_stamp(heads, s["stage"])
 
     dist = s["account_dist"]
     group = s["group"]
@@ -1073,6 +1160,53 @@ def run_zoid6_venv(args):
     return run_bed_instance_venv("zoid6", args)
 
 
+def cleanup_build_dirs(projects) -> tuple:
+    """Remove ``build/`` and ``build.stale.*`` under each named project tree, after a successful deploy.
+
+    Returns ``(removed, warnings)``. An entry this account cannot remove is reported with the command its owner should run,
+    and does not fail the deploy. Never changes a mode or an owner: a removal that needs a different owner is only reported.
+    """
+    removed, warnings = [], []
+    seen = set()
+    for project, _sub in projects:
+        if project in seen:
+            continue
+        seen.add(project)
+        base = os.path.join(SOURCE_BASE, PROJECT_DIRS.get(project, project))
+        if not os.path.isdir(base):
+            continue
+        targets = []
+        build = os.path.join(base, "build")
+        if os.path.isdir(build) or os.path.islink(build):
+            targets.append(build)
+        for name in sorted(os.listdir(base)):
+            if name.startswith("build.stale"):
+                targets.append(os.path.join(base, name))
+        for path in targets:
+            try:
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
+                removed.append(path)
+            except OSError as exc:
+                owner = _owner_name(path)
+                warnings.append(
+                    f"could not remove {path} ({exc.strerror or exc}); it is owned by {owner}. "
+                    f"As {owner}: rm -rf {path}"
+                )
+    return removed, warnings
+
+
+def _owner_name(path) -> str:
+    try:
+        import pwd
+
+        return pwd.getpwuid(os.stat(path).st_uid).pw_name
+    except (KeyError, OSError):
+        return "another account"
+
+
 def run_make_deploy(args, project, sub=None):
     """Run `make deploy[-sub]` for `project.sub`; abort the deploy on failure.
 
@@ -1084,7 +1218,13 @@ def run_make_deploy(args, project, sub=None):
         s = _instance_settings(project)
         if getattr(args, "dry_run", False):
             if sub == "wheels":
-                io.echo(f"{{yellow}}dry-run:{{/all}} {project}.wheels: helper {os.path.basename(s['build_helper'])}, then stage into {s['account_dist']}")
+                if project == "zoid6" and not getattr(args, "force_wheels", False):
+                    verdict = ("rebuild (sources changed since the stamp)" if zoid6_build_needed()
+                               else "skip (wheels are current)")
+                    io.echo(f"{{yellow}}dry-run:{{/all}} {project}.wheels: {verdict}; helper "
+                            f"{os.path.basename(s['build_helper'])} into {s['stage']}, then stage into {s['account_dist']}")
+                else:
+                    io.echo(f"{{yellow}}dry-run:{{/all}} {project}.wheels: helper {os.path.basename(s['build_helper'])}, then stage into {s['account_dist']}")
             else:
                 io.echo(f"{{yellow}}dry-run:{{/all}} {project}.venv: sh {s['installer']} (DIST={s['account_dist']} VENV={s['venv']})")
             return 0

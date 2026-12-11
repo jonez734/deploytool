@@ -60,11 +60,16 @@ def _echoes(monkeypatch):
 
 
 def test_zoid6_wheels_runs_the_labelled_helper_first(monkeypatch, tmp_path, instance_settings):
-    """The build is a helper run by deploy zoid6.wheels; it must be announced as one."""
+    """The build is a helper run by deploy zoid6.wheels; it must be announced as one.
+
+    The changed-only rule (lib.zoid6_build_needed) is pinned to a build here: an empty stage has no stamp, so the helper runs.
+    """
     out = _echoes(monkeypatch)
     calls = []
     monkeypatch.setattr(lib, "_run_subprocess",
                         lambda cmd, **k: calls.append(cmd) or type("R", (), {"stdout": ""})())
+    monkeypatch.setattr(lib, "zoid6_build_needed", lambda: True)
+    monkeypatch.setattr(lib, "check_build_tmpdir", lambda: (True, ""))
     (tmp_path / "dist").mkdir()
     instance_settings("zoid6", account_dist=str(tmp_path / "dist"),
                       manifest=str(_manifest(tmp_path, [])),
