@@ -120,6 +120,25 @@ Two sub-targets run through deploytool itself:
   Deploytool never runs sudo itself. The owning account runs the printed
   command.
 
+### The zoid6 wheel step and its stamp
+
+`deploy zoid6.wheels` builds the zoid6 wheels from git HEAD with `build_zoid6_wheels.sh`, stages them into the
+stage directory (`<SOURCE_BASE>/dist-wheels`), and copies the manifest's wheels into the account's dist directory.
+The build is skipped when the stamp matches the current HEADs.
+
+- **The stamp** (`zoid6-build.stamp` in the stage) records the HEAD of each repo the build reads: the meta-repo,
+  `bed`, `bbsengine6/py`, `casino`, and `zoid6/src`. It is written after a successful build. If any HEAD differs,
+  the next run rebuilds.
+- **A missing stamp means a rebuild**, not a failure. The wheels are still correct; the next run just does the work.
+- **`--force-wheels`** rebuilds regardless of the stamp. Use it when a rebuild must happen even though the HEADs match.
+- **`--dry-run`** prints whether a rebuild is needed, and copies nothing.
+- The build needs `next_version.sh` at `<SOURCE_BASE>/scripts/next_version.sh` (git-tracked, executable).
+- `zoid6.venv` does not build. It installs the wheels already in the account's dist directory, so run
+  `zoid6.wheels` first after a source change.
+
+Observed: a `zoid6.wheels` run that rebuilt wheels did not leave its stamp in the stage (the stamp was owned by another
+account). The cause was not reproduced. A stamp written from another account is correct and the rebuild check reads it.
+
 Other projects' `venv` and `prod` subs also check `<prefix>/bin` before
 make runs (`_check_venv_bin_writable`). pip replaces console-script
 launchers in `bin/`. When another account owns that directory, pip can
