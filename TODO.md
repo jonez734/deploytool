@@ -110,11 +110,14 @@ item (for example, "implement zd6").
     `/home/zoid6/venv`, so `deploy letteredolive.venv` installs there without a
     `--prefix`. Its Makefile reads `DEPLOY_PREFIX` (see CHANGELOG). Open: the
     install must run as `zoid6` (`sudo -u zoid6`), because only `zoid6` writes the venv.
-[x] [mcf] **mistermcfeely** — `TARGETS` is `tui`, `prod`; both have rules
-    (`deploy-tui`, `deploy-prod`). `VENV_LAYOUT` is `VENV_USER` for now; the
-    per-service venv move is tracked in `mistermcfeely/TODO.md`. Done: sudo/FHS
-    targets moved to `mistermcfeely/ops.mk`; `stage` added (`deploy-tui` kept as
-    alias); `WHEEL_PACKAGES` pin fixed to `bbsengine6 $(DIST_NAME)`.
+[x] [mcf] **postoffice** (checkout: `mistermcfeely`) — `TARGETS` is `venv`,
+    `tui`; the legacy checkout name aliases to the package name.
+    `VENV_LAYOUT` defaults to `/home/zoid6/venv`, with `--prefix` overriding it.
+    Its `venv` target builds/installs only the Postoffice wheel; the zoid6 venv
+    owns BBS Engine and shared runtime dependencies.
+[x] [min] **minotaur host operations** — explicit `postfix` and `cyrus`
+    config targets live under `zoidlan/minotaur/`, separate from Postoffice's
+    Python package deployment.
 [ ] [mdr] **murdermotel** — bare `make deploy`. Makefile 35 lines.
 [x] [teo] **teos** (`dc7e248`) — `stage` and `prod` are the real targets;
     `deploy`, `deploy-www`, `deploy-engine` kept as aliases until

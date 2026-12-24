@@ -1,7 +1,7 @@
 """VENV_LAYOUT lists exactly the projects that install into a managed venv.
 
 A project is listed only when it installs files into a venv. Projects with no install step yet are left out
-until they gain one. mistermcfeely stays listed because it will need a .venv sub to deploy.
+until they gain one. Postoffice is listed because it installs into the shared zoid6 venv.
 aolbonics is listed because its venv sub installs into whichever venv deploy targets (VENV_USER, or --prefix).
 empyre and murdermotel are listed because they are bed-loaded programs whose venv sub installs into the zoid6 bed venv.
 """
@@ -20,7 +20,7 @@ EXPECTED = {
     "casino",
     "deploytool",
     "bbsengine6",
-    "mistermcfeely",
+    "postoffice",
     "murdermotel",
     "aolbonics",
     "empyre",

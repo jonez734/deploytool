@@ -305,27 +305,15 @@ def _read_text(path):
 
 
 def test_mistermcfeely_declares_wheel_packages(mistermcfeely_makefile):
-    """mistermcfeely/Makefile declares `WHEEL_PACKAGES := bbsengine6 $(DIST_NAME)`
-    (DIST_NAME = postoffice, the pyproject distribution name) at the top so precheck-editable and verify-install iterate over
-    every package whose wheel lands in $(OUTDIR). Without this
-    variable, the macros have no list to loop over and the
-    multi-package batch install is unchecked.
-    """
+    """Postoffice's macros check its own distribution, not BBS Engine wheels."""
     text = _read_text(mistermcfeely_makefile)
     assert "WHEEL_PACKAGES" in text, (
         "mistermcfeely/Makefile is missing WHEEL_PACKAGES. The "
-        "precheck-editable and verify-install macros iterate over "
-        "this list so a single macro covers the batch install "
-        "(bbsengine6 wheel + postoffice wheel). Add "
-        "`WHEEL_PACKAGES := bbsengine6 $(DIST_NAME)` to the "
-        "variable block at the top of the Makefile."
+        "precheck-editable and verify-install macros use this list "
+        "to validate the Postoffice distribution."
     )
-    assert "WHEEL_PACKAGES := bbsengine6 $(DIST_NAME)" in text, (
-        "WHEEL_PACKAGES is declared but doesn't list both "
-        "bbsengine6 and $(DIST_NAME) (postoffice). The batch install lands "
-        "both wheels into the operator's active venv, so both must "
-        "be precheck'd and verify'd."
-    )
+    assert "WHEEL_PACKAGES := $(DIST_NAME)" in text
+    assert "BBSENGINE_DIR" not in text
 
 
 def test_mistermcfeely_defines_outdir(mistermcfeely_makefile):
@@ -393,23 +381,15 @@ def test_mistermcfeely_defines_verify_install(mistermcfeely_makefile):
 
 
 def test_mistermcfeely_macros_iterate_over_wheel_packages(mistermcfeely_makefile):
-    """Both macros iterate over `$(WHEEL_PACKAGES)` so a single
-    macro call covers the batch install. If a future commit
-    hardcodes `bbsengine6` instead of looping, the multi-package
-    contract is silently broken.
-    """
+    """Both macros iterate the one-package Postoffice wheel list."""
     text = _read_text(mistermcfeely_makefile)
     precheck_section = text.split("define precheck-editable", 1)[1].split("endef", 1)[0]
     verify_section = text.split("define verify-install", 1)[1].split("endef", 1)[0]
     assert "for pkg in $(WHEEL_PACKAGES)" in precheck_section, (
-        "precheck-editable does not iterate over $(WHEEL_PACKAGES). "
-        "The batch install lands both bbsengine6 + mistermcfeely "
-        "wheels; the precheck must check both."
+        "precheck-editable does not iterate over $(WHEEL_PACKAGES)."
     )
     assert "for pkg in $(WHEEL_PACKAGES)" in verify_section, (
-        "verify-install does not iterate over $(WHEEL_PACKAGES). "
-        "The batch install lands both bbsengine6 + mistermcfeely "
-        "wheels; verify must check both."
+        "verify-install does not iterate over $(WHEEL_PACKAGES)."
     )
 
 
@@ -595,33 +575,35 @@ def test_mistermcfeely_deploy_prod_forwards_env_vars(mistermcfeely_makefile):
 
 
 # ---------------------------------------------------------------------------
-# deploytool TARGETS: mistermcfeely is registered
+# deploytool TARGETS: postoffice is canonical; mistermcfeely is an alias
 # ---------------------------------------------------------------------------
 
 
-def test_deploytool_targets_includes_mistermcfeely_tui_prod():
-    """deploytool/lib.py TARGETS includes 'mistermcfeely': ['tui', 'prod']
-    so `deploy mistermcfeely.tui` and `deploy mistermcfeely.prod`
-    resolve via the standard sub-target machinery. Bare
-    `deploy mistermcfeely` becomes ambiguous (lists [tui, prod])
-    matching the bed/zoid6 multi-sub pattern.
-    """
+def test_deploytool_targets_register_postoffice_and_mistermcfeely_alias():
+    """Postoffice is canonical, with the checkout name retained as an alias."""
     import importlib
     # Reload lib in case pytest re-orders fixtures vs. earlier tests.
     lib = importlib.reload(deploytool.lib)
-    assert "mistermcfeely" in lib.TARGETS, (
-        "deploytool/lib.py TARGETS is missing 'mistermcfeely'. "
-        "Without this entry, bare `deploy mistermcfeely` falls "
-        "through to the bare-base branch (no TARGETS) and runs the "
-        "umbrella `make deploy` target — which has been removed "
-        "in favor of the explicit tui/prod split."
-    )
-    assert lib.TARGETS["mistermcfeely"] == ["tui", "prod"], (
-        f"deploytool/lib.py TARGETS['mistermcfeely'] = "
-        f"{lib.TARGETS['mistermcfeely']!r}; expected ['tui', 'prod']. "
-        f"Order matters: 'tui' is the operator-side default; "
-        f"'prod' is the sudo umbrella install."
-    )
+    assert lib.TARGETS["postoffice"] == ["venv", "tui"]
+    assert lib.ALIASES["mistermcfeely"] == "postoffice"
+    assert "mistermcfeely" not in lib.TARGETS
+    assert lib.PROJECT_DIRS["postoffice"] == "mistermcfeely"
+
+
+# ---------------------------------------------------------------------------
+# postoffice.venv uses the same shared-venv path contract as empyre.venv.
+# ---------------------------------------------------------------------------
+
+
+def test_postoffice_venv_target_honors_deploy_prefix(mistermcfeely_makefile):
+    text = _read_text(mistermcfeely_makefile)
+    assert "VENV_DIR ?= $(or $(DEPLOY_PREFIX),$(HOME)/.venv)" in text
+    assert '"$(VENV_PYTHON)" -m venv "$(VENV_DIR)"' in text
+    assert '$(MAKE) install-venv PYTHON="$(VENV_DIR)/bin/python"' in text
+    assert 'PIP="$(VENV_DIR)/bin/python -m pip"' in text
+    assert '--no-deps $(WHEEL_DIR)/$(DIST_NAME)-*.whl' in text
+    assert '$(OPERATOR_PYTHON) -m pip check' in text
+    assert 'PIP="$(VENV_DIR)/bin/python -m pip"' in text
 
 
 # ---------------------------------------------------------------------------
@@ -664,39 +646,16 @@ def test_mistermcfeely_install_venv_uses_no_sudo_macros(mistermcfeely_makefile):
 
 
 # ---------------------------------------------------------------------------
-# mistermcfeely: the operator-venv layout is the only layout. The
-# shared-zoid6-venv model was reversed; this test pins the absence
-# of any zoid6-owned venv plumbing so a future commit can't silently
-# reintroduce the cross-project coupling.
+# postoffice.venv is explicitly routed to the shared zoid6 runtime venv.
 # ---------------------------------------------------------------------------
 
 
-def test_mistermcfeely_makefile_omits_zoid6_venv_paths(mistermcfeely_makefile):
-    """mistermcfeely/Makefile no longer references the shared
-    zoid6 venv (`/var/lib/zoid6/venv`), the `zoid6` user/group,
-    or `sudo -u zoid6`. Both `deploy-tui` and `deploy-prod` install
-    into the operator's active venv (`$(OPERATOR_VENV)`); the
-    `VENV_LAYOUT['mistermcfeely']` registry entry in deploytool
-    resolves to `VENV_USER` (the runtime operator-venv sentinel).
-    """
-    text = _read_text(mistermcfeely_makefile)
-    forbidden = [
-        ("VENV_DIR ?= /var/lib/zoid6/venv", "shared zoid6 venv path"),
-        ("VENV_OWNER ?= zoid6", "shared zoid6 venv owner"),
-        ("VENV_GROUP ?= zoid6", "shared zoid6 venv group"),
-        ("VENV_SHARED ?= /var/lib/zoid6/venv", "shared zoid6 venv SHARED sentinel"),
-        ("sudo -u zoid6", "shared-venv sudo switch"),
-        ("sudo -u $(VENV_OWNER)", "shared-venv sudo switch (legacy)"),
-        ("make -C ../zoid6", "cross-project make pointer"),
-    ]
-    for needle, what in forbidden:
-        assert needle not in text, (
-            f"mistermcfeely/Makefile contains {needle!r} ({what}). "
-            f"mistermcfeely has been decoupled from the shared zoid6 "
-            f"venv; both `deploy-tui` and `deploy-prod` install into "
-            f"the operator's active venv (`$(OPERATOR_VENV)`). Drop "
-            f"this reference."
-        )
+def test_postoffice_venv_registry_matches_empyre():
+    import importlib
+
+    lib = importlib.reload(deploytool.lib)
+    assert lib.VENV_LAYOUT["postoffice"] == lib.VENV_LAYOUT["empyre"] == "/home/zoid6/venv"
+    assert lib.MAKE_TARGET_ALIASES[("postoffice", "venv")] == "venv"
 
 
 if __name__ == "__main__":

@@ -7,9 +7,8 @@ Bare-base rules (see `lib.resolve` docstring and SPECS.md §4):
   with the available subs listed. Caller must name at least one sub.
 - A bare base with `TARGETS` containing exactly one sub auto-picks that
   sub (no choice to make).
-- A bare base with no `TARGETS` (e.g. `getdate_next`'s alias
-  `mistermcfeely`) has nothing to choose from; the bare `make deploy`
-  target runs.
+- A bare base with no `TARGETS` (e.g. `atlas`) has nothing to choose
+  from; the bare `make deploy` target runs.
 
 The `--with-deps` flag controls dep walking independently and does
 NOT change bare-base behavior:
@@ -135,21 +134,23 @@ def test_bare_single_sub_target_auto_picks_even_without_with_deps():
 def test_bare_project_without_targets_runs_bare():
     """Projects with no TARGETS run bare `make deploy` (no ambiguity possible).
 
-    Note: mistermcfeely and asimov were bare-base at this test's origin but both now have
-    TARGETS (asimov gained a venv sub). `atlas` is the remaining bare-base project, so it is the
-    negative-control example.
+    `mistermcfeely` is an alias for the registered `postoffice` project;
+    asimov and atlas are also registered. `atlas` is the remaining bare-base
+    project, so it is the negative-control example.
     """
     order = deploytool.lib.resolve(["atlas"], with_deps=False)
     assert order == [("atlas", None)]
 
 
 def test_bare_mistermcfeely_is_ambiguous_with_subs():
-    """`deploy mistermcfeely` (bare) is now ambiguous after mistermcfeely
-    was added to TARGETS=['tui','prod']. The resolver exits 1 listing
-    the available subs. Mirrors the bed/zoid6 multi-sub pattern.
-    """
+    """The legacy checkout name resolves to postoffice and is ambiguous bare."""
     with pytest.raises(SystemExit):
         deploytool.lib.resolve(["mistermcfeely"], with_deps=False)
+
+
+def test_bare_postoffice_is_ambiguous_with_subs():
+    with pytest.raises(SystemExit):
+        deploytool.lib.resolve(["postoffice"], with_deps=False)
 
 
 # ---------------------------------------------------------------------------

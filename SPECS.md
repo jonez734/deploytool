@@ -464,72 +464,50 @@ when the user requested that sub. Applied by `run_make_deploy`
 
 Bare projects (sub is `None`) get `deploy` as the make target.
 
-### 5.1 `tui` / `prod` split (mistermcfeely)
+### 5.1 Postoffice targets (checkout alias: mistermcfeely)
 
-`mistermcfeely` is the only project with explicit `tui` and `prod`
-sub-targets. The split exists so the PEP 660 editable-shadow
-precheck and verify-install macros can run from operator context
-without `sudo`, while `prod` still does the FHS bits
-(sysusers/tmpfiles/systemd/etc) that genuinely require elevated
-privileges.
+`postoffice` is the canonical Deploytool name; `mistermcfeely` remains a
+backwards-compatible alias and maps to the `mistermcfeely/` checkout.
 
-**`deploy mistermcfeely.tui`** (no sudo):
+- **`postoffice.tui`** is operator-side (no sudo): build/install the Postoffice
+  wheel into the active operator venv, with editable mode available through
+  `DEPLOY_EDITABLE=1`.
+- **`postoffice.venv`** installs the Postoffice wheel into `DEPLOY_PREFIX`.
+  Deploytool's default is `/home/zoid6/venv`; an explicit `--prefix` overrides
+  that path. The Makefile creates that venv if needed, builds only the
+  Postoffice wheel, installs it with `--no-deps`, and runs `pip check`.
 
-1. Builds `bbsengine6` + `mistermcfeely` wheels into
-   `/srv/repo/mistermcfeely/` (the canonical cross-project
-   `OUTDIR`, matching `bed/OUTDIR=/srv/repo/bed/` and
-   `casino/OUTDIR=/srv/repo/casino/`).
-2. Runs `precheck-editable` against the operator's active venv
-   (reads `dist-info/direct_url.json` directly; no `pip show`,
-   no `sudo`).
-3. Either installs editable from source (`DEPLOY_EDITABLE=1`,
-   set by `deploytool --editable`) or installs the freshly-built
-   wheel into the operator's active venv.
-4. Runs `verify-install` against the operator's active venv
-   (reads `dist-info/METADATA` directly; no `pip show`,
-   no `sudo`).
+Postoffice is a separate package installed **into** zoid6's shared venv; it is
+not part of the zoid6 distribution. The venv owner (`zoid6.venv`) manages
+`bbsengine6` and shared runtime dependencies. Postoffice's Makefile must not
+build or replace a `bbsengine6` wheel. Under `--with-deps postoffice.venv`,
+Deploytool delegates environment preparation to `zoid6.venv` first.
 
-**`deploy mistermcfeely.prod`** (sudo umbrella):
+`precheck-editable` and `verify-install` inspect only the Postoffice
+distribution's `dist-info`; they do not install or inspect a BBS Engine wheel.
 
-1. Runs `install-sysusers` (`sudo rsync` + `sudo systemd-sysusers`).
-2. Runs `install-tmpfiles` (`sudo rsync` + `sudo systemd-tmpfiles`).
-3. Runs `install-venv`:
-   - Builds `bbsengine6` + `mistermcfeely` wheels into a
-     user-owned `$(WHEEL_DIR)`.
-   - Runs `precheck-editable` as the operator (no sudo) using
-     the operator's `python` interpreter — direct
-     `dist-info/direct_url.json` reads against the operator's
-     active venv.
-   - Installs `$(WHEEL_DIR)/*.whl` into the operator's active
-     venv via `$(PIP) install ...` (no sudo; the operator's
-     venv is theirs).
-   - Runs `verify-install` as the operator (no sudo) using
-     the operator's `python` interpreter — direct
-     `dist-info/METADATA` reads.
-4. Runs `install-systemd` (`sudo tee` + `sudo systemctl daemon-reload`).
-5. Runs `install-etc` (multiple `sudo rsync` invocations for
-   `mcfeely-authd.conf`, `saslauthd.*`, `pam.d-saslauthd`).
+### 5.2 Minotaur mail-server configuration
 
-**Why precheck + verify don't use `sudo`:** they read the
-operator venv's `dist-info/` directly via `sysconfig.get_paths()["purelib"]`
-run by the operator's own `python` interpreter. The interpreter
-is invoked by the operator shell (no sudo); `site-packages/`
-and `dist-info/` are world-readable in a normal pip install;
-the macros SKIP with a message if they're not (rather than
-failing with permission-denied).
+`minotaur` maps to `zoidlan/minotaur/` and exposes two explicit host operations:
 
-The two macros (`precheck-editable`, `verify-install`) iterate
-over `WHEEL_PACKAGES := bbsengine6 mistermcfeely` so a single
-macro call covers the batch install. Adding a new package whose
-wheel is also installed by `install-venv` is a one-line change
-to that variable.
+- **`minotaur.postfix`** runs the host Postfix Makefile: back up and install
+  `main.cf`/`master.cf`, then run `postfix check`. It does not reload or start
+  Postfix; `make -C postfix reload` is a separate operator action.
+- **`minotaur.cyrus`** runs the host Cyrus Makefile: back up current config,
+  delegate config rendering/install to the Postoffice Cyrus installer, and run
+  `systemctl daemon-reload`. It does not restart Cyrus. The Cyrus admin moniker
+  must be supplied explicitly with `POSTOFFICE_ADMIN_MONIKER`; `jam` is test-only.
+  Restart is a separate `make -C cyrus restart` action.
+
+These are separate from Postoffice's Python package targets. Cyrus/Postfix are
+host services with independent config validation and activation; a Postoffice
+wheel deploy cannot rewrite or restart them.
 
 ## 6. Aliases
 
-Encoded in `lib.py:56-58` (`ALIASES`) and `lib.py:60-62`
-(`ALIAS_PATTERNS`). A user-facing project name that should be
-canonicalized before any other processing. Pattern-based aliases
-apply first; literal aliases second.
+Encoded in `lib.py` (`ALIASES`): `mistermcfeely` canonicalizes to
+`postoffice`. The physical path mapping is `PROJECT_DIRS["postoffice"]`.
+Pattern aliases (`ALIAS_PATTERNS`) apply before literal aliases.
 
 ## 7. Venv registry
 
@@ -548,16 +526,17 @@ Encoded in `lib.py:65-85` (`VENV_USER`, `VENV_LAYOUT`).
    else error and exit.
 
 A claim entry that does NOT match what the project's Makefile
-actually does is a bug — see TODO.md entries for the six
-`/var/lib/zoid6/venv` claims that should be `VENV_USER` and the
-two sub-target-aware entries that should be removed entirely.
+actually does is a bug. Postoffice's `/home/zoid6/venv` entry is
+intentional: the separate Postoffice distribution is installed into
+that shared venv, and an explicit `--prefix` overrides the default.
 
 ## 8. Project directory resolution
 
-`PROJECT_DIRS` (`lib.py:32-34`) lists projects whose source tree
-lives somewhere other than `SOURCE_BASE/<name>`. Currently only
-`article2` (which lives under `yummyjam/`). `run_make_deploy`
-applies the override at cmd-construction time.
+`PROJECT_DIRS` lists projects whose source tree lives somewhere other
+than `SOURCE_BASE/<name>`. `article2` lives under `yummyjam/`; canonical
+project `postoffice` uses the physical `mistermcfeely/` checkout, and
+`minotaur` uses `zoidlan/minotaur/`. `run_make_deploy` applies overrides
+at command-construction time.
 
 ## 9. Test coverage
 

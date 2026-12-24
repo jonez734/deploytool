@@ -41,7 +41,6 @@ import pytest
 
 import deploytool.lib
 
-
 # ---------------------------------------------------------------------------
 # resolve_sub_prefix unit tests (pure function)
 # ---------------------------------------------------------------------------
@@ -239,10 +238,16 @@ def test_resolve_bed_p_prefix_to_prod():
     assert order == [("bed", "prod")]
 
 
-def test_resolve_mistermcfeely_p_prefix_to_prod():
-    """`mistermcfeely.p` -> prod (mirrors zoid6/bed)."""
-    order = deploytool.lib.resolve(["mistermcfeely.p"], with_deps=False)
-    assert order == [("mistermcfeely", "prod")]
+def test_resolve_postoffice_t_prefix_to_tui():
+    """`postoffice.t` -> tui after the unnecessary prod target is removed."""
+    order = deploytool.lib.resolve(["postoffice.t"], with_deps=False)
+    assert order == [("postoffice", "tui")]
+
+
+def test_resolve_mistermcfeely_alias_t_prefix_to_postoffice_tui():
+    """The repository-name alias resolves to canonical postoffice subs."""
+    order = deploytool.lib.resolve(["mistermcfeely.t"], with_deps=False)
+    assert order == [("postoffice", "tui")]
 
 
 def test_resolve_prefix_marks_sub_as_explicit():
@@ -332,16 +337,16 @@ def test_resolve_unknown_sub_still_uses_unknown_message(monkeypatch):
 
 
 def test_resolve_per_base_scoping_isolates_prod_prefix():
-    """`zoid6.p` resolves to `prod`; `mistermcfeely.p` resolves to
-    `prod`; both are independent. A regression that lifted the
+    """`zoid6.p` resolves to `prod`; `postoffice.t` resolves to
+    `tui`; both are independent. A regression that lifted the
     prefix scan to a project-global lookup would still pass these
     two — but a regression that conflated TARGETS across bases
     would fail this combined assertion.
     """
     z = deploytool.lib.resolve(["zoid6.p"], with_deps=False)
-    m = deploytool.lib.resolve(["mistermcfeely.p"], with_deps=False)
+    m = deploytool.lib.resolve(["postoffice.t"], with_deps=False)
     assert z == [("zoid6", "prod")]
-    assert m == [("mistermcfeely", "prod")]
+    assert m == [("postoffice", "tui")]
 
 
 def test_resolve_prefix_does_not_match_a_base_only_sub():
@@ -351,16 +356,15 @@ def test_resolve_prefix_does_not_match_a_base_only_sub():
     another project's `tui` (per-base scoping). It is rejected, and the error names the valid subs.
     """
     import pytest as _pytest
-    import deploytool.lib as lib
 
-    original_echo = lib.io.echo
+    original_echo = deploytool.lib.io.echo
     captured = []
-    lib.io.echo = lambda text, *a, **kw: captured.append(text)
+    deploytool.lib.io.echo = lambda text, *a, **kw: captured.append(text)
     try:
         with _pytest.raises(SystemExit):
-            lib.resolve(["letteredolive.t"], with_deps=False)
+            deploytool.lib.resolve(["letteredolive.t"], with_deps=False)
     finally:
-        lib.io.echo = original_echo
+        deploytool.lib.io.echo = original_echo
     joined = " ".join(str(c) for c in captured)
     assert "unknown sub-target" in joined
     assert "venv" in joined and "prod" in joined

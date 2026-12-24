@@ -43,6 +43,10 @@ class DeployFailed(Exception):
 # Projects that live outside {SOURCE_BASE}/{name}; resolved relative to SOURCE_BASE.
 PROJECT_DIRS = {
     "article2": "yummyjam/article2",
+    # Public Deploytool name is the distribution/package name; the checkout keeps its repository name.
+    "postoffice": "mistermcfeely",
+    # Host service configuration is maintained in the zoidlan host tree.
+    "minotaur": "zoidlan/minotaur",
 }
 
 # (project, sub) pairs whose bare DEPENDENCIES edges are NOT followed. Their explicit
@@ -67,7 +71,8 @@ DEPENDENCIES = {
     "empyre": ["bbsengine6", "zoid6"],
     "casino": ["bbsengine6", "bed"],
     "bed": ["bbsengine6"],
-    "mistermcfeely": ["bbsengine6"],
+    "postoffice": [],
+    "minotaur": [],
     "achilles": ["bbsengine6", "zoid6"],
     "asimov": ["bbsengine6", "zoid6"],
     "letteredolive": ["bbsengine6"],
@@ -81,7 +86,7 @@ DEPENDENCIES = {
 }
 
 ALIASES = {
-    "postoffice": "mistermcfeely",
+    "mistermcfeely": "postoffice",
 }
 
 # Whole-target aliases: a bare name that expands to a full `project.sub`
@@ -99,9 +104,9 @@ ALIAS_PATTERNS = [(re.compile(pattern), canonical) for pattern, canonical in _AL
 # Sentinel: "the user's active venv", resolved at runtime by get_venv_layout().
 VENV_USER = None
 
-# Venv registry (project -> venv path). Registry only: deploytool does not
-# plumb venv vars into `make`; per-project Makefile defaults and `pip` handle
-# venv targeting. Projects not listed default to VENV_USER.
+# Venv registry (project -> venv path). Deploytool passes the selected path
+# as DEPLOY_PREFIX to a project's venv/prod Make target; the Makefile decides
+# how to install into it. Projects not listed default to VENV_USER.
 VENV_LAYOUT = {
     # setupimagebbs installs into the calling user's venv by default; it is exempt from the --prefix requirement.
     "setupimagebbs": VENV_USER,
@@ -110,9 +115,8 @@ VENV_LAYOUT = {
     # bed is listed (it installs into a managed venv) but has no fixed path: without
     # --prefix it uses the installer's active venv, resolved by get_venv_layout().
     "bed": VENV_USER,
-    "mistermcfeely": VENV_USER,
     "bbsengine6": VENV_USER,
-    # murdermotel and empyre are loaded by the zoid6 bed, so they install into its venv.
+    # Bed-loaded programs use the zoid6 runtime venv.
     "murdermotel": "/home/zoid6/venv",
     # moneyday is loaded by the zoid6 bed's shell as a module, so it installs into that venv.
     "moneyday": "/home/zoid6/venv",
@@ -121,6 +125,7 @@ VENV_LAYOUT = {
     # asimov is loaded by the zoid6 bed alongside its other modules, so it installs into that venv.
     "asimov": "/home/zoid6/venv",
     "empyre": "/home/zoid6/venv",
+    "postoffice": "/home/zoid6/venv",
     "casino": VENV_USER,
     "letteredolive": "/home/zoid6/venv",
     # aolbonics installs into each BBS's active venv (or --prefix). Hosts that run the zoid6 daemon pass
@@ -145,6 +150,10 @@ VENV_LAYOUT = {
 # developer/CI use, but the deploy chain doesn't call it.
 CONDITIONAL_DEPENDENCIES = {
     "setupimagebbs": {"venv": [("bbsengine6", "venv")]},
+    # Postoffice is a separate package installed into the zoid6-owned venv.
+    # When deps are requested, let zoid6's own venv target prepare that env;
+    # Postoffice itself only builds/installs its own wheel.
+    "postoffice": {"venv": [("zoid6", "venv")]},
     "zoid6": {
         # Updated 2026-09-29 — bare-string "bbsengine6" replaced by
         # explicit ("bbsengine6", "prod"). The bare-string form relied
@@ -321,7 +330,11 @@ TARGETS = {
     "bbsengine6": ["tui", "venv", "wwworg", "wwwcom", "prod", "handbook", "handbook-prod", "engine-stage", "engine-prod", "install-bbsengine6-auth-helper", "install-pam-bbsengine6-on-merlin", "install-bbsengine6-everything"],
     # `pypi`/`testpypi` upload to package indexes; opt-in (see OPT_IN_SUBS).
     "getdate_next": ["tui", "pypi", "testpypi"],
-    "mistermcfeely": ["tui", "prod"],
+    # Postoffice keeps the repository checkout name `mistermcfeely` via PROJECT_DIRS.
+    "postoffice": ["venv", "tui"],
+    # Cyrus and Postfix host configuration are explicit minotaur operations,
+    # not part of the Postoffice package deployment.
+    "minotaur": ["postfix", "cyrus"],
     # empyre deploys with its own Makefile `deploy` target (build, then `www prod`).
     # (empyre's `venv` is listed above; a later key here would replace that list.)
 }
@@ -382,6 +395,7 @@ MAKE_TARGET_ALIASES = {
     ("asimov", "venv"): "venv",
     ("aolbonics", "venv"): "venv",
     ("empyre", "venv"): "venv",
+    ("postoffice", "venv"): "venv",
     ("murdermotel", "venv"): "venv",
     ("moneyday", "venv"): "venv",
 }
@@ -394,7 +408,7 @@ def get_targets(base):
 # Subs that are never auto-expanded through a dependency walk. Each one
 # either writes to a shared host path (prod) or uploads to a package index
 # (pypi, testpypi). They run only when named explicitly.
-OPT_IN_SUBS = frozenset({"prod", "pypi", "testpypi"})
+OPT_IN_SUBS = frozenset({"prod", "pypi", "testpypi", "postfix", "cyrus"})
 # Subs that upload to a package index. Never counted toward a bare-name
 # auto-pick. (`prod` is excluded here on purpose; see the bare-name branch.)
 UPLOAD_SUBS = frozenset({"pypi", "testpypi"})
